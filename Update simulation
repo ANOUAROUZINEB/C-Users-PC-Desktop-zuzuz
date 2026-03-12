@@ -1,0 +1,1408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>THE SOVEREIGN WORM — C. elegans 302</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;700;800&display=swap');
+
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --green:      #4dff91;
+    --green-dim:  #1a5c35;
+    --green-dark: #0a2016;
+    --red:        #ff2b2b;
+    --red-dim:    #5c0000;
+    --bg:         #030804;
+    --panel-bg:   rgba(2, 10, 5, 0.88);
+    --border:     rgba(77,255,145,0.12);
+    --text-muted: #2e6644;
+    --text-mid:   #5a9a72;
+    --text-main:  #a8dbb8;
+    --mono: 'Space Mono', monospace;
+    --display: 'Syne', sans-serif;
+  }
+
+  body {
+    background: var(--bg);
+    overflow: hidden;
+    font-family: var(--mono);
+    color: var(--text-main);
+    cursor: crosshair;
+  }
+
+  #canvas3d {
+    position: fixed; top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 1;
+  }
+
+  /* scanlines */
+  body::after {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 2px,
+      rgba(0,0,0,0.035) 2px, rgba(0,0,0,0.035) 4px
+    );
+    pointer-events: none; z-index: 50;
+  }
+  /* vignette */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: radial-gradient(ellipse at center, transparent 35%, rgba(0,0,0,0.8) 100%);
+    pointer-events: none; z-index: 5;
+  }
+
+  /* ─── HUD SHELL ─────────────────────────────────────────── */
+  .hud { position: fixed; z-index: 10; pointer-events: none; }
+
+  .panel {
+    background: var(--panel-bg);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(6px);
+  }
+
+  /* ─── NEURAL PANEL — top left ───────────────────────────── */
+  #neural-panel {
+    top: 20px; left: 20px;
+    width: 224px;
+  }
+  #neural-header {
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: baseline; gap: 8px;
+  }
+  #neural-header .label {
+    font-family: var(--display);
+    font-size: 9px; font-weight: 700;
+    letter-spacing: 3px; color: var(--green);
+    text-transform: uppercase;
+  }
+  #neural-header .sub {
+    font-size: 8px; color: var(--text-muted);
+    letter-spacing: 1px;
+  }
+  #neuralCanvas {
+    display: block;
+    width: 224px; height: 130px;
+    background: #010a04;
+  }
+  #neural-footer {
+    padding: 6px 12px;
+    font-size: 7px; letter-spacing: 2px;
+    color: var(--text-muted);
+    border-top: 1px solid var(--border);
+  }
+
+  /* ─── STATS PANEL — top right ───────────────────────────── */
+  #stats-panel {
+    top: 20px; right: 20px;
+    width: 190px;
+    padding: 0;
+  }
+  .stat-block {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .stat-block:last-child { border-bottom: none; }
+  .stat-label {
+    font-size: 7px; letter-spacing: 3px;
+    color: var(--text-muted); text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .stat-value {
+    font-family: var(--display);
+    font-size: 20px; font-weight: 800;
+    color: var(--green); line-height: 1;
+  }
+  .stat-value.sm { font-size: 12px; }
+
+  .bar-track {
+    width: 100%; height: 2px;
+    background: var(--green-dark);
+    margin-top: 6px; overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    background: var(--green);
+    transition: width 0.3s, background 0.5s;
+  }
+
+  #neural-state-badge {
+    font-family: var(--display);
+    font-size: 10px; font-weight: 700;
+    letter-spacing: 2px; color: var(--green);
+    text-transform: uppercase;
+    display: flex; align-items: center; gap: 6px;
+    margin-top: 2px;
+  }
+  #neural-state-badge::before {
+    content: '';
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--green);
+    flex-shrink: 0;
+    box-shadow: 0 0 6px var(--green);
+  }
+  #neural-state-badge.dying { color: var(--red); }
+  #neural-state-badge.dying::before { background: var(--red); box-shadow: 0 0 6px var(--red); animation: blink .4s infinite alternate; }
+  #neural-state-badge.escape { color: #ff8800; }
+  #neural-state-badge.escape::before { background: #ff8800; box-shadow: 0 0 6px #ff8800; animation: blink .2s infinite alternate; }
+  @keyframes blink { to { opacity: 0.2; } }
+
+  .bar-label-row {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 3px;
+  }
+
+  /* ─── CONTROLS — bottom center ──────────────────────────── */
+  #controls {
+    bottom: 24px; left: 50%;
+    transform: translateX(-50%);
+    display: flex; gap: 10px; align-items: stretch;
+    pointer-events: all;
+  }
+
+  .btn {
+    font-family: var(--display);
+    font-size: 9px; font-weight: 700;
+    letter-spacing: 3px; text-transform: uppercase;
+    padding: 11px 22px;
+    cursor: pointer; border: 1px solid;
+    background: transparent;
+    transition: all 0.18s;
+    white-space: nowrap;
+  }
+
+  #btn-feed {
+    color: var(--green);
+    border-color: var(--green-dim);
+    background: rgba(77,255,145,0.04);
+  }
+  #btn-feed:hover {
+    border-color: var(--green);
+    background: rgba(77,255,145,0.09);
+    box-shadow: 0 0 20px rgba(77,255,145,0.2);
+  }
+
+  #btn-kill {
+    color: var(--red);
+    border-color: var(--red-dim);
+    background: rgba(255,43,43,0.04);
+    animation: kill-breathe 2.5s ease-in-out infinite;
+  }
+  @keyframes kill-breathe {
+    0%,100% { border-color: var(--red-dim); box-shadow: none; }
+    50%      { border-color: var(--red); box-shadow: 0 0 18px rgba(255,43,43,0.3); }
+  }
+  #btn-kill:hover {
+    background: rgba(255,43,43,0.1);
+    border-color: var(--red);
+    box-shadow: 0 0 30px rgba(255,43,43,0.5);
+  }
+
+  /* ─── KILL OVERLAY ───────────────────────────────────────── */
+  #kill-overlay {
+    position: fixed; inset: 0;
+    z-index: 100;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    padding: 40px 20px;
+    opacity: 0; pointer-events: none;
+    transition: opacity 1s;
+    background: rgba(3,0,0,0);
+  }
+  #kill-overlay.active {
+    opacity: 1; pointer-events: all;
+    background: rgba(3,0,0,0.95);
+  }
+
+  #ko-ts {
+    font-size: 8px; letter-spacing: 4px;
+    color: #3a0000; margin-bottom: 24px;
+    text-transform: uppercase;
+  }
+  #ko-title {
+    font-family: var(--display);
+    font-size: clamp(38px, 7vw, 80px);
+    font-weight: 800; letter-spacing: 6px;
+    color: var(--red); text-align: center;
+    line-height: 1;
+    text-shadow: 0 0 60px rgba(255,43,43,0.5);
+  }
+  #ko-rule {
+    width: 120px; height: 1px;
+    background: var(--red-dim);
+    margin: 28px auto;
+  }
+  #ko-by {
+    font-size: 8px; letter-spacing: 5px;
+    color: #5c1010; text-transform: uppercase;
+    margin-bottom: 12px; text-align: center;
+  }
+  #kill-killer-name {
+    font-family: var(--display);
+    font-size: clamp(22px, 4.5vw, 44px);
+    font-weight: 800; letter-spacing: 4px;
+    color: #ff5050; text-align: center;
+    max-width: 80vw; word-break: break-all;
+    text-shadow: 0 0 40px rgba(255,43,43,0.6);
+  }
+  #ko-species {
+    font-size: 8px; letter-spacing: 3px;
+    color: #3a0000; margin-top: 32px;
+    text-align: center; line-height: 2;
+  }
+  #ko-note {
+    font-size: 8px; letter-spacing: 2px;
+    color: #220000; margin-top: 10px;
+    text-align: center; font-style: italic;
+  }
+
+  /* ─── INTRO OVERLAY ──────────────────────────────────────── */
+  #intro-overlay {
+    position: fixed; inset: 0; z-index: 200;
+    background: #000;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    padding: 48px 24px;
+    transition: opacity 1.4s ease;
+    overflow-y: auto;
+  }
+  #intro-overlay.fade-out { opacity: 0; pointer-events: none; }
+  #intro-overlay.hidden   { display: none; }
+
+  .intro-eyebrow {
+    font-size: 8px; letter-spacing: 6px;
+    color: var(--text-muted); text-transform: uppercase;
+    text-align: center; margin-bottom: 20px;
+  }
+
+  .intro-name {
+    font-family: var(--display);
+    font-size: clamp(64px, 14vw, 130px);
+    font-weight: 800; color: var(--green);
+    letter-spacing: 16px; text-align: center;
+    line-height: 0.9;
+    text-shadow: 0 0 80px rgba(77,255,145,0.4);
+    animation: name-breathe 4s ease-in-out infinite;
+  }
+  @keyframes name-breathe {
+    0%,100% { text-shadow: 0 0 60px rgba(77,255,145,0.4); }
+    50%      { text-shadow: 0 0 100px rgba(77,255,145,0.7), 0 0 180px rgba(77,255,145,0.2); }
+  }
+
+  .intro-species {
+    font-size: 9px; letter-spacing: 4px;
+    color: var(--text-muted); text-align: center;
+    margin-top: 10px; font-style: italic;
+  }
+
+  .intro-rule-line {
+    width: 1px; height: 40px;
+    background: linear-gradient(to bottom, transparent, var(--green-dim), transparent);
+    margin: 28px auto;
+  }
+
+  .intro-body {
+    max-width: 520px; text-align: center;
+    font-size: clamp(12px, 1.6vw, 14px);
+    line-height: 2; color: var(--text-mid);
+  }
+  .intro-body .hi  { color: var(--green); }
+  .intro-body .re  { color: #ff7070; }
+
+  .intro-facts {
+    margin-top: 32px;
+    width: 100%; max-width: 480px;
+    display: flex; flex-direction: column; gap: 0;
+    border: 1px solid var(--border);
+  }
+  .intro-fact {
+    display: grid;
+    grid-template-columns: 56px 1fr;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px; line-height: 1.7;
+    color: var(--text-mid);
+  }
+  .intro-fact:last-child { border-bottom: none; }
+  .fact-key {
+    padding: 12px 14px;
+    font-family: var(--display);
+    font-size: 8px; font-weight: 700;
+    letter-spacing: 2px; color: var(--text-muted);
+    text-transform: uppercase;
+    border-right: 1px solid var(--border);
+    display: flex; align-items: flex-start;
+    padding-top: 14px;
+  }
+  .fact-val {
+    padding: 12px 16px;
+    color: var(--text-mid);
+  }
+  .fact-val b  { color: var(--green); font-weight: 700; }
+  .fact-val .r { color: #ff6060; }
+
+  #btn-enter {
+    margin-top: 36px;
+    font-family: var(--display);
+    font-size: 10px; font-weight: 700;
+    letter-spacing: 4px; text-transform: uppercase;
+    padding: 14px 48px;
+    background: transparent; color: var(--green);
+    border: 1px solid var(--green-dim);
+    cursor: pointer;
+    transition: all 0.25s;
+  }
+  #btn-enter:hover {
+    border-color: var(--green);
+    background: rgba(77,255,145,0.06);
+    box-shadow: 0 0 30px rgba(77,255,145,0.2);
+  }
+
+  .intro-fine {
+    margin-top: 16px; font-size: 7px;
+    letter-spacing: 3px; color: #0e2016;
+    text-align: center; text-transform: uppercase;
+  }
+</style>
+</head>
+<body>
+
+
+<!-- ═══ INTRO SCREEN ═══ -->
+<div id="intro-overlay">
+  <div class="intro-eyebrow">Caenorhabditis Research Archive &nbsp;&middot;&nbsp; Live Subject &nbsp;&middot;&nbsp; Subject #00302</div>
+
+  <div class="intro-name">ZUZU</div>
+  <div class="intro-species">Caenorhabditis elegans &nbsp;&middot;&nbsp; N2 strain &nbsp;&middot;&nbsp; 302 neurons</div>
+
+  <div class="intro-rule-line"></div>
+
+  <div class="intro-body">
+    <span class="hi">Zuzu is a real worm.</span><br>
+    She has 302 neurons, 95 muscle cells, and no idea she is being watched.<br>
+    She is burrowing through soil right now, looking for food &mdash;<br>
+    completely unaware that you exist, that this screen exists,<br>
+    or that her entire world fits inside a machine.<br><br>
+    She does not know you are here.<br>
+    <span class="re">But you can do anything to her.</span>
+  </div>
+
+  <div class="intro-facts">
+    <div class="intro-fact">
+      <div class="fact-key">Watch</div>
+      <div class="fact-val">Her <b>302 neurons</b> fire in real time in the top-left grid. She stops, turns, and crawls on her own schedule.</div>
+    </div>
+    <div class="intro-fact">
+      <div class="fact-key">ATP</div>
+      <div class="fact-val">Her body runs on energy. When it hits zero she goes still &mdash; not dead, just starving. <b>Feed her</b> and she wakes up.</div>
+    </div>
+    <div class="intro-fact">
+      <div class="fact-key">Feed</div>
+      <div class="fact-val"><b>Inject Nutrients</b> &mdash; her neurons surge, her glow brightens. She gets a second life she did not know she needed.</div>
+    </div>
+    <div class="intro-fact">
+      <div class="fact-key">Kill</div>
+      <div class="fact-val"><span class="r"><b>Extinction Protocol</b> &mdash; you can end her. Her body greys. She sinks into the dirt. She will never come back. Your name will remain here forever.</span></div>
+    </div>
+  </div>
+
+  <button id="btn-enter">OBSERVE ZUZU</button>
+  <div class="intro-fine">By entering you acknowledge that Zuzu is real &nbsp;&middot;&nbsp; this is surveillance &nbsp;&middot;&nbsp; you have been warned</div>
+</div>
+
+<canvas id="canvas3d"></canvas>
+
+<!-- Neural Panel -->
+<div class="hud panel" id="neural-panel">
+  <div id="neural-header">
+    <span class="label">Connectome</span>
+    <span class="sub">302 neurons</span>
+  </div>
+  <canvas id="neuralCanvas" width="448" height="260"></canvas>
+  <div id="neural-footer">26 segments &nbsp;&middot;&nbsp; 7,600 synapses</div>
+</div>
+
+<!-- Stats Panel -->
+<div class="hud panel" id="stats-panel">
+  <div class="stat-block">
+    <div class="stat-label">ATP Level</div>
+    <div class="stat-value" id="atp-val">100.0%</div>
+    <div class="bar-track"><div class="bar-fill" id="atp-bar"></div></div>
+  </div>
+  <div class="stat-block">
+    <div class="stat-label">State</div>
+    <div id="neural-state-badge">FORAGING</div>
+  </div>
+  <div class="stat-block">
+    <div class="stat-label">Position</div>
+    <div class="stat-value sm" id="pos-val">0.0, 0.0</div>
+    <div class="stat-label" style="margin-top:6px;">Velocity</div>
+    <div class="stat-value sm" id="vel-val">0.00 μm/s</div>
+  </div>
+  <div class="stat-block">
+    <div class="bar-label-row">
+      <div class="stat-label">Octopamine</div>
+      <div class="stat-label" style="color:#ff6600;">escape</div>
+    </div>
+    <div class="bar-track"><div class="bar-fill" id="octo-bar" style="width:0%;background:#ff6600;"></div></div>
+    <div class="bar-label-row" style="margin-top:8px;">
+      <div class="stat-label">Serotonin</div>
+      <div class="stat-label" style="color:#6699ff;">calm</div>
+    </div>
+    <div class="bar-track"><div class="bar-fill" id="sero-bar" style="width:80%;background:#6699ff;"></div></div>
+  </div>
+  <div class="stat-block">
+    <div class="stat-label">Mechanosensor ALM</div>
+    <div class="stat-value sm" id="mech-val">—</div>
+  </div>
+</div>
+
+<!-- Controls -->
+<div class="hud" id="controls">
+  <button class="btn" id="btn-feed">Inject Nutrients &nbsp;&mdash;&nbsp; $1</button>
+  <button class="btn" id="btn-kill">Extinction Protocol &nbsp;&mdash;&nbsp; $1000</button>
+</div>
+
+<!-- Kill Overlay -->
+<div id="kill-overlay">
+  <div id="ko-ts"></div>
+  <div id="ko-title">ZUZU IS DEAD</div>
+  <div id="ko-rule"></div>
+  <div id="ko-by">Terminated by</div>
+  <div id="kill-killer-name"></div>
+  <div id="ko-species">
+    Caenorhabditis elegans &nbsp;&middot;&nbsp; N2 &nbsp;&middot;&nbsp; Subject #00302<br>
+    She cannot be restored. There is no backup. She is gone forever.
+  </div>
+  <div id="ko-note">Every visitor to this page will see this. Always.</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════
+//  THE SOVEREIGN WORM — C. elegans Connectome 302 Simulation
+//  Full biological locomotion + neural HUD + kill mechanic
+// ═══════════════════════════════════════════════════════════
+
+const W = window.innerWidth, H = window.innerHeight;
+
+// ─── RENDERER ───────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({
+  canvas: document.getElementById('canvas3d'),
+  antialias: true,
+  alpha: false
+});
+renderer.setSize(W, H);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.6;
+renderer.outputEncoding = THREE.sRGBEncoding;
+
+// ─── SCENE ───────────────────────────────────────────────────
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x030804);
+scene.fog = new THREE.FogExp2(0x04090304, 0.038);
+
+// ─── CAMERA ──────────────────────────────────────────────────
+const camera = new THREE.PerspectiveCamera(55, W / H, 0.1, 200);
+camera.position.set(0, 6, 14);
+
+// ─── LIGHTS ──────────────────────────────────────────────────
+const ambientLight = new THREE.AmbientLight(0x0a1a0a, 1.2);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0x204030, 0.8);
+dirLight.position.set(5, 10, 5);
+dirLight.castShadow = true;
+scene.add(dirLight);
+
+// Worm internal glow point light (follows head)
+const wormGlow = new THREE.PointLight(0x40ff90, 2.5, 8);
+scene.add(wormGlow);
+
+// Secondary subsurface rim
+const rimLight = new THREE.PointLight(0x20ff60, 1.0, 5);
+scene.add(rimLight);
+
+// ─── TERRAIN ────────────────────────────────────────────────
+// Procedural dirt ground with vertex displacement
+const terrainGeo = new THREE.PlaneGeometry(120, 120, 80, 80);
+terrainGeo.rotateX(-Math.PI / 2);
+
+// Randomize vertices for lumpy soil feel
+const pos = terrainGeo.attributes.position;
+for (let i = 0; i < pos.count; i++) {
+  const x = pos.getX(i), z = pos.getZ(i);
+  const dist = Math.sqrt(x * x + z * z);
+  // Keep center relatively flat for worm's playground
+  const falloff = Math.min(dist / 20, 1);
+  const bump = (
+    Math.sin(x * 0.8 + 1.2) * 0.18 +
+    Math.cos(z * 0.9 - 0.7) * 0.14 +
+    Math.sin(x * 2.1 + z * 1.7) * 0.07 +
+    (Math.random() - 0.5) * 0.25
+  ) * falloff;
+  pos.setY(i, pos.getY(i) + bump);
+}
+terrainGeo.computeVertexNormals();
+
+// Procedural dirt texture using canvas
+function makeDirtTexture(size) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  // Base dark soil
+  ctx.fillStyle = '#120800';
+  ctx.fillRect(0, 0, size, size);
+  // Grain particles
+  for (let i = 0; i < 4000; i++) {
+    const x = Math.random() * size, y = Math.random() * size;
+    const r = Math.random() * 3 + 0.5;
+    const v = Math.random();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${30 + v*25|0},${15 + v*12|0},${5 + v*6|0},${0.4 + v*0.5})`;
+    ctx.fill();
+  }
+  // Organic streaks
+  for (let i = 0; i < 60; i++) {
+    const x = Math.random() * size, y = Math.random() * size;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (Math.random()-0.5)*40, y + (Math.random()-0.5)*10);
+    ctx.strokeStyle = `rgba(${20+Math.random()*20|0},10,5,0.15)`;
+    ctx.lineWidth = Math.random() * 2;
+    ctx.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+const dirtTex = makeDirtTexture(512);
+dirtTex.wrapS = dirtTex.wrapT = THREE.RepeatWrapping;
+dirtTex.repeat.set(8, 8);
+
+const terrainMat = new THREE.MeshStandardMaterial({
+  map: dirtTex,
+  color: new THREE.Color(0x1a0d05),
+  roughness: 1.0,
+  metalness: 0.0,
+  envMapIntensity: 0
+});
+const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+terrain.receiveShadow = true;
+terrain.position.y = -1.1;
+scene.add(terrain);
+
+// Scatter small dirt clods
+for (let i = 0; i < 60; i++) {
+  const g = new THREE.SphereGeometry(Math.random() * 0.3 + 0.05, 5, 4);
+  const m = new THREE.Mesh(g, terrainMat.clone());
+  m.position.set(
+    (Math.random() - 0.5) * 60,
+    -1.0 + Math.random() * 0.15,
+    (Math.random() - 0.5) * 60
+  );
+  m.rotation.set(Math.random(), Math.random(), Math.random());
+  scene.add(m);
+}
+
+// ─── WORM BODY ───────────────────────────────────────────────
+const NUM_SEGMENTS = 26;
+const WORM_LENGTH = 7;                     // world units
+const SEG_SPACING = WORM_LENGTH / NUM_SEGMENTS;
+
+// Worm material — organic semi-transparent
+const wormMat = new THREE.MeshPhysicalMaterial({
+  color: new THREE.Color(0xd4e8c0),
+  emissive: new THREE.Color(0x00ff60),
+  emissiveIntensity: 0.0,
+  transmission: 0.6,
+  thickness: 1.0,
+  roughness: 0.3,
+  metalness: 0.0,
+  transparent: true,
+  opacity: 0.92,
+  side: THREE.FrontSide,
+});
+
+// Store segment positions as spine
+const spine = [];
+for (let i = 0; i < NUM_SEGMENTS; i++) {
+  spine.push(new THREE.Vector3(-i * SEG_SPACING, 0, 0));
+}
+
+// Segment meshes — slightly tapered toward tail
+const segments = [];
+for (let i = 0; i < NUM_SEGMENTS; i++) {
+  const t = i / NUM_SEGMENTS;
+  const headFactor = 1 - t * 0.55;
+  const radius = (0.28 + Math.sin(t * Math.PI) * 0.14) * headFactor;
+  const segGeo = new THREE.SphereGeometry(radius, 12, 8);
+  const mat = wormMat.clone();
+  const seg = new THREE.Mesh(segGeo, mat);
+  seg.castShadow = true;
+  scene.add(seg);
+  segments.push(seg);
+}
+
+// ─── NEURAL STATE ────────────────────────────────────────────
+const neurons = new Float32Array(302); // 0..1 activation
+let neuralState = 'FORAGING'; // FORAGING | CHEMOTAXIS | ESCAPE | DYING
+let atp = 100.0;
+let wormAlive = true;
+let killed = false;
+let killProgress = 0; // 0→1 during death animation
+
+// ─── NEUROMODULATORS ─────────────────────────────────────────
+// Biologically: octopamine = C. elegans "adrenaline" — triggers escape
+// serotonin = feeding/calm state modulator
+const NET = {
+  octo: 0.0,   // Octopamine [0..1] — fight/flight, decays fast
+  sero: 0.8,   // Serotonin  [0..1] — baseline calm, drains with ATP
+};
+
+// ─── MOUSE / TOUCH WORLD POSITION ────────────────────────────
+// We project mouse screen coords → a ground-plane ray intersection
+// to get the real 3D position the cursor is pointing at
+const MOUSE = {
+  active: false,        // Is mouse on canvas?
+  screen: new THREE.Vector2(), // NDC [-1..1]
+  world: new THREE.Vector3(),  // Intersection with y=0 plane
+  distToHead: Infinity,
+};
+const _raycaster = new THREE.Raycaster();
+const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+// Update mouse world position every frame from screen coords
+function updateMouseWorld() {
+  if (!MOUSE.active) { MOUSE.distToHead = Infinity; return; }
+  _raycaster.setFromCamera(MOUSE.screen, camera);
+  _raycaster.ray.intersectPlane(_groundPlane, MOUSE.world);
+  MOUSE.distToHead = MOUSE.world.distanceTo(spine[0]);
+}
+
+// Listen for mouse move on the 3D canvas
+document.getElementById('canvas3d').addEventListener('mousemove', (e) => {
+  MOUSE.active = true;
+  // Convert to NDC
+  MOUSE.screen.x =  (e.clientX / window.innerWidth)  * 2 - 1;
+  MOUSE.screen.y = -(e.clientY / window.innerHeight) * 2 + 1;
+});
+document.getElementById('canvas3d').addEventListener('mouseleave', () => {
+  MOUSE.active = false;
+  MOUSE.distToHead = Infinity;
+});
+// Touch support
+document.getElementById('canvas3d').addEventListener('touchmove', (e) => {
+  MOUSE.active = true;
+  const t = e.touches[0];
+  MOUSE.screen.x =  (t.clientX / window.innerWidth)  * 2 - 1;
+  MOUSE.screen.y = -(t.clientY / window.innerHeight) * 2 + 1;
+}, { passive: true });
+document.getElementById('canvas3d').addEventListener('touchend', () => {
+  MOUSE.active = false;
+});
+
+// ─── MECHANOSENSOR NEURONS (ALM, AVM, PLM — real C. elegans neurons) ──
+// indices 2–5 = anterior mechanosensors (ALM L/R, AVM)
+// indices 6–8 = posterior mechanosensors (PLM L/R)
+const MECH_ANTERIOR = [2, 3, 4]; // fire when threat near head
+const MECH_POSTERIOR = [6, 7, 8]; // fire when threat near tail
+
+// Worm locomotion state
+let heading = 0;              // radians in XZ plane
+let speed = 0;
+let sinPhase = 0;
+let turnRate = 0;
+const headPos = new THREE.Vector3(0, 0, 0);
+
+// Exposed for HUD readout
+let proxHead = 0;
+// Escape state
+let escaping = false;
+let escapeHeading = 0;
+let escapeCooldown = 0;
+
+// Camera lag target
+const camTarget = new THREE.Vector3(0, 6, 14);
+const camLookTarget = new THREE.Vector3();
+
+// ─── UPDATE NEURONS ─────────────────────────────────────────
+function updateNeurons(dt) {
+  if (!wormAlive) {
+    // All neurons fade to zero on death
+    for (let i = 0; i < 302; i++) neurons[i] *= 0.97;
+    return;
+  }
+
+  const s = Math.abs(speed) / 2.0;
+  const t = Math.abs(turnRate) / 0.04;
+
+  // ── MECHANOSENSORY INPUT (mouse proximity raycasting) ──────
+  // Anterior mechanosensors: ALM L/R, AVM (neurons 2-4)
+  // Fire when threat is within 3.5 world units of head
+  proxHead = MOUSE.active ? Math.max(0, 1 - MOUSE.distToHead / 3.5) : 0;
+
+  // Posterior mechanosensors: PLM L/R (neurons 6-7)
+  // Fire when threat is near tail (spine[NUM_SEGMENTS-1])
+  const tailDist = MOUSE.active
+    ? MOUSE.world.distanceTo(spine[NUM_SEGMENTS - 1])
+    : Infinity;
+  const proxTail = Math.max(0, 1 - tailDist / 3.5);
+
+  // Drive anterior mechanosensors
+  for (const idx of MECH_ANTERIOR) {
+    const target = proxHead * (0.7 + Math.random() * 0.3);
+    neurons[idx] += (target - neurons[idx]) * 0.25; // fast response
+  }
+
+  // Drive posterior mechanosensors
+  for (const idx of MECH_POSTERIOR) {
+    const target = proxTail * (0.6 + Math.random() * 0.4);
+    neurons[idx] += (target - neurons[idx]) * 0.2;
+  }
+
+  // ── OCTOPAMINE (escape neuromodulator) ─────────────────────
+  // Accumulate if threat is close to HEAD (< 2 units = direct contact)
+  if (MOUSE.active && MOUSE.distToHead < 2.0) {
+    NET.octo = Math.min(1.0, NET.octo + 0.15 * dt * 60); // fast buildup
+    neurons[2] = Math.min(1, neurons[2] + 0.3);          // spike ALM
+  } else {
+    // Octopamine decays with ~2s half-life
+    NET.octo = Math.max(0, NET.octo - dt * 0.4);
+  }
+
+  // Serotonin inversely correlates with octopamine + ATP drain
+  NET.sero = Math.max(0, Math.min(1,
+    (atp / 100) * 0.7 + (1 - NET.octo) * 0.3
+  ));
+
+  // ── SENSORY / INTERNEURONS (0–20) ──────────────────────────
+  for (let i = 0; i < 21; i++) {
+    // Blend normal wander activity with mechanosensor/escape signal
+    const threatBoost = (i < 9) ? proxHead * NET.octo * 0.8 : 0;
+    const base = (i < 10 ? t : s) * (0.4 + Math.random() * 0.4) + threatBoost;
+    neurons[i] += (base - neurons[i]) * 0.1;
+    if (Math.random() < 0.03) neurons[i] = Math.random() * base;
+  }
+
+  // ── INTERNEURONS (21–199) ───────────────────────────────────
+  for (let i = 21; i < 200; i++) {
+    const wave = 0.4 + 0.6 * Math.sin(sinPhase * 2 - i * 0.12);
+    // Octopamine speeds up interneuron cascade
+    const octoBoost = 1 + NET.octo * 1.5;
+    const base = s * 0.6 * wave * octoBoost;
+    neurons[i] += (base - neurons[i]) * 0.08;
+    if (Math.random() < 0.01) neurons[i] = Math.random() * 0.8;
+  }
+
+  // ── MOTOR NEURONS (200–301) ─────────────────────────────────
+  for (let i = 200; i < 302; i++) {
+    const phase = sinPhase - (i - 200) * 0.06;
+    const wave = 0.5 + 0.5 * Math.sin(phase * 3);
+    // During escape, motor neurons fire at full amplitude
+    const motorAmp = escaping ? 1.0 + NET.octo * 0.5 : s;
+    const base = motorAmp * wave;
+    neurons[i] += (base - neurons[i]) * 0.12;
+    if (Math.random() < 0.02) neurons[i] = Math.random() * base;
+  }
+}
+
+// ─── DRAW NEURAL HUD ─────────────────────────────────────────
+const neuralCtx = document.getElementById('neuralCanvas').getContext('2d');
+const NC_W = 440, NC_H = 280;
+const COLS = 22, ROWS = Math.ceil(302 / COLS);
+const CW = NC_W / COLS, CH = NC_H / ROWS;
+
+function drawNeurons() {
+  neuralCtx.clearRect(0, 0, NC_W, NC_H);
+  neuralCtx.fillStyle = '#010a04';
+  neuralCtx.fillRect(0, 0, NC_W, NC_H);
+
+  for (let i = 0; i < 302; i++) {
+    const col = i % COLS;
+    const row = Math.floor(i / COLS);
+    const x = col * CW + CW * 0.5;
+    const y = row * CH + CH * 0.5;
+    const act = neurons[i];
+
+    // Color by neuron class
+    let r, g, b;
+    if (i <= 20) {
+      // Sensory — cyan/teal
+      r = act * 30; g = act * 220 + 20; b = act * 200 + 40;
+    } else if (i <= 199) {
+      // Interneuron — green
+      r = act * 10; g = act * 255; b = act * 80;
+    } else {
+      // Motor — yellow-green
+      r = act * 180; g = act * 255; b = act * 20;
+    }
+
+    const radius = Math.max(2, 3 + act * 4);
+    if (act > 0.02) {
+      neuralCtx.beginPath();
+      neuralCtx.arc(x, y, radius + 3, 0, Math.PI * 2);
+      neuralCtx.fillStyle = `rgba(${r|0},${g|0},${b|0},${act * 0.25})`;
+      neuralCtx.fill();
+    }
+
+    neuralCtx.beginPath();
+    neuralCtx.arc(x, y, Math.max(1.5, radius), 0, Math.PI * 2);
+    neuralCtx.fillStyle = `rgba(${r|0},${g|0},${b|0},${0.3 + act * 0.7})`;
+    neuralCtx.fill();
+  }
+
+  // Draw group labels
+  neuralCtx.font = '8px Space Mono, monospace';
+  neuralCtx.fillStyle = 'rgba(93,255,176,0.4)';
+  neuralCtx.fillText('SN', 2, 10);
+  neuralCtx.fillText('IN', CW * 1 + 2, 10);
+  neuralCtx.fillText('MN', CW * 9 + 2, CH * Math.floor(200/COLS) + 12);
+}
+
+// ─── LOCOMOTION — Behavioral State Machine ───────────────────
+// States: PAUSE → CRAWL → TURN → PAUSE (real C. elegans pirouette)
+// The worm genuinely STOPS, then picks a new direction, then moves.
+
+const LOCO = {
+  state: 'CRAWL',   // 'PAUSE' | 'CRAWL' | 'TURN'
+  timer: 0,         // countdown for current state
+  targetHeading: 0, // where we want to face during TURN
+  turnDir: 1,       // +1 or -1 (random per turn)
+  pauseDur: 0,      // how long to pause (randomized each time)
+  crawlDur: 0,      // how long to crawl before next pause
+  targetSpeed: 0,   // what speed we're ramping toward
+};
+
+// Initialize
+LOCO.targetHeading = Math.PI * 0.25;
+LOCO.crawlDur = 2 + Math.random() * 3;
+LOCO.timer = LOCO.crawlDur;
+LOCO.targetSpeed = 1.6;
+
+function pickNewBehavior() {
+  // After each crawl, randomly choose: pause OR turn immediately
+  const roll = Math.random();
+  if (roll < 0.35) {
+    // SHORT PAUSE — worm completely stops, body still undulates slightly
+    LOCO.state = 'PAUSE';
+    LOCO.pauseDur = 0.4 + Math.random() * 1.2;
+    LOCO.timer = LOCO.pauseDur;
+    LOCO.targetSpeed = 0;
+  } else if (roll < 0.7) {
+    // TURN — omega bend, pick a new random absolute heading
+    LOCO.state = 'TURN';
+    // Pick a dramatic direction change: 60°–170° from current heading
+    const angle = (0.6 + Math.random() * 1.7) * (Math.random() < 0.5 ? 1 : -1);
+    LOCO.targetHeading = heading + angle;
+    LOCO.turnDir = angle > 0 ? 1 : -1;
+    LOCO.timer = 0.8 + Math.random() * 0.8; // time to complete the turn
+    LOCO.targetSpeed = 0.3; // slow while turning
+  } else {
+    // CONTINUE CRAWLING — just a slight heading tweak (pirouette)
+    LOCO.state = 'CRAWL';
+    const tweak = (Math.random() - 0.5) * Math.PI * 0.5;
+    LOCO.targetHeading = heading + tweak;
+    LOCO.crawlDur = 1.5 + Math.random() * 3.5;
+    LOCO.timer = LOCO.crawlDur;
+    LOCO.targetSpeed = 1.2 + Math.random() * 0.8;
+  }
+}
+
+function afterPause() {
+  // After stopping, always do a turn
+  LOCO.state = 'TURN';
+  const angle = (0.8 + Math.random() * 1.4) * (Math.random() < 0.5 ? 1 : -1);
+  LOCO.targetHeading = heading + angle;
+  LOCO.turnDir = angle > 0 ? 1 : -1;
+  LOCO.timer = 0.6 + Math.random() * 0.8;
+  LOCO.targetSpeed = 0.25;
+}
+
+function afterTurn() {
+  // After turning, crawl forward
+  LOCO.state = 'CRAWL';
+  LOCO.crawlDur = 2.0 + Math.random() * 4.0;
+  LOCO.timer = LOCO.crawlDur;
+  LOCO.targetSpeed = 1.3 + Math.random() * 0.7;
+}
+
+function updateLocomotion(dt) {
+  if (!wormAlive) {
+    speed *= 0.88;
+    sinPhase += dt * 1.5;
+    return;
+  }
+
+  // ── ATP drain ───────────────────────────────────────────────
+  const atpDrain = neuralState === 'DYING' ? 4
+                 : escaping               ? 2.8
+                 : LOCO.state === 'PAUSE' ? 0.4   // resting costs less
+                 :                          1.2;
+  atp = Math.max(0, atp - dt * atpDrain);
+
+  // ── Neural state from ATP ────────────────────────────────────
+  if (atp < 15) {
+    neuralState = 'DYING';
+  } else if (NET.octo > 0.15 && MOUSE.distToHead < 3.5) {
+    neuralState = 'ESCAPE';
+  } else if (atp > 50) {
+    neuralState = atp > 80 ? 'FORAGING' : 'CHEMOTAXIS';
+  } else {
+    neuralState = 'CHEMOTAXIS';
+  }
+
+  // ── ESCAPE OVERRIDE ─────────────────────────────────────────
+  escapeCooldown = Math.max(0, escapeCooldown - dt);
+  if (neuralState === 'ESCAPE' && MOUSE.active) {
+    const fleeDir = new THREE.Vector3().subVectors(spine[0], MOUSE.world).normalize();
+    const fleeAngle = Math.atan2(fleeDir.z, fleeDir.x);
+    if (!escaping || escapeCooldown <= 0) {
+      escapeHeading = fleeAngle + (Math.random() - 0.5) * Math.PI * 0.6;
+      escaping = true;
+      escapeCooldown = 0.5;
+      LOCO.state = 'CRAWL'; // interrupt any pause
+    }
+    const wrap = ((escapeHeading - heading + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    turnRate = wrap * 5.0;
+    heading += turnRate * dt;
+    const escapeSpeed = 2.2 + NET.octo * 2.0;
+    speed += (escapeSpeed * Math.min(1, atp / 20) - speed) * 5 * dt;
+    sinPhase += dt * (7 + NET.octo * 4);
+    headPos.x += Math.cos(heading) * speed * dt;
+    headPos.z += Math.sin(heading) * speed * dt;
+    headPos.y = 0.05 + Math.sin(headPos.x * 0.3 + headPos.z * 0.2) * 0.12;
+    return; // skip normal FSM
+  } else if (escaping) {
+    escaping = false;
+    pickNewBehavior(); // re-enter normal FSM after escape
+  }
+
+  // ── DYING override ──────────────────────────────────────────
+  if (neuralState === 'DYING') {
+    speed += (0.12 - speed) * dt * 2;
+    sinPhase += dt * 1.0;
+    headPos.x += Math.cos(heading) * speed * dt;
+    headPos.z += Math.sin(heading) * speed * dt;
+    heading += (Math.random() - 0.5) * 0.01;
+    return;
+  }
+
+  // ── BEHAVIORAL FSM ───────────────────────────────────────────
+  const atpFactor = Math.min(1, atp / 40);
+  LOCO.timer -= dt;
+
+  switch (LOCO.state) {
+
+    case 'PAUSE':
+      // Completely stopped — body wiggles in place (low-amp undulation)
+      speed += (0 - speed) * 6 * dt;          // rapid deceleration to 0
+      turnRate = 0;
+      sinPhase += dt * 1.2;                    // slow idle undulation
+      if (LOCO.timer <= 0) afterPause();
+      break;
+
+    case 'TURN': {
+      // Steer hard toward targetHeading — worm body bends dramatically
+      const diff = ((LOCO.targetHeading - heading + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      turnRate = diff * 5.5;                   // aggressive steer
+      heading += turnRate * dt;
+      speed += (LOCO.targetSpeed * atpFactor - speed) * 3 * dt;
+      sinPhase += dt * 3.5;
+      // Move slowly forward while turning (not in place)
+      headPos.x += Math.cos(heading) * speed * dt;
+      headPos.z += Math.sin(heading) * speed * dt;
+      headPos.y = 0.05 + Math.sin(headPos.x * 0.3 + headPos.z * 0.2) * 0.1;
+      // Done turning when heading is close OR timer expired
+      if (LOCO.timer <= 0 || Math.abs(diff) < 0.08) afterTurn();
+      break;
+    }
+
+    case 'CRAWL':
+    default: {
+      // Smoothly steer toward targetHeading with gentle corrections
+      const diff = ((LOCO.targetHeading - heading + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      turnRate = diff * 1.8;
+      heading += turnRate * dt;
+      speed += (LOCO.targetSpeed * atpFactor - speed) * 2 * dt;
+      sinPhase += dt * (3 + speed * 1.5);
+      headPos.x += Math.cos(heading) * speed * dt;
+      headPos.z += Math.sin(heading) * speed * dt;
+      headPos.y = 0.05 + Math.sin(headPos.x * 0.3 + headPos.z * 0.2) * 0.12;
+      if (LOCO.timer <= 0) pickNewBehavior();
+      break;
+    }
+  }
+}
+
+// ─── UPDATE SPINE (IK Chain + Sine wave) ─────────────────────
+function updateSpine(dt) {
+  // Head follows headPos
+  spine[0].copy(headPos);
+
+  // Add lateral undulation to head
+  const lateral = Math.sin(sinPhase) * 0.3 * (wormAlive ? 1 : 0);
+  spine[0].x += Math.sin(heading + Math.PI/2) * lateral;
+  spine[0].z += Math.cos(heading + Math.PI/2) * lateral;
+
+  // Each subsequent segment follows the previous (IK / position-based)
+  for (let i = 1; i < NUM_SEGMENTS; i++) {
+    const prev = spine[i - 1];
+    const curr = spine[i];
+
+    // Lerp toward previous segment with seg spacing constraint
+    const dir = new THREE.Vector3().subVectors(curr, prev);
+    const dist = dir.length();
+    if (dist > SEG_SPACING * 0.5) {
+      dir.normalize().multiplyScalar(SEG_SPACING);
+      curr.copy(prev).add(dir);
+    }
+
+    // Add sine wave offset — diminishes toward tail
+    const t = i / NUM_SEGMENTS;
+    const amp = (1 - t * 0.5) * 0.35 * (wormAlive ? 1 : 0.1);
+    const phase = sinPhase - i * 0.55;
+    curr.y = headPos.y * (1 - t * 0.5) + Math.sin(phase * 0.7) * 0.04;
+
+    // Organic micro-jitter
+    if (wormAlive) {
+      curr.x += (Math.random() - 0.5) * 0.002;
+      curr.z += (Math.random() - 0.5) * 0.002;
+    }
+
+    // Lerp smoothly for fluid motion
+    spine[i].lerp(curr, 0.6);
+  }
+}
+
+// ─── APPLY SPINE TO MESHES ───────────────────────────────────
+function applySpineToSegments() {
+  const avgAct = neurons.reduce((a, b) => a + b, 0) / 302;
+  const glowIntensity = wormAlive ? avgAct * 1.8 : 0;
+
+  for (let i = 0; i < NUM_SEGMENTS; i++) {
+    segments[i].position.copy(spine[i]);
+
+    // Orient segment toward next/prev
+    if (i < NUM_SEGMENTS - 1) {
+      segments[i].lookAt(spine[i + 1]);
+    } else {
+      segments[i].lookAt(spine[i - 1]);
+    }
+
+    // Bioluminescence — emissive pulse from neural activity
+    const mat = segments[i].material;
+    if (killed) {
+      // Death: grey decay
+      const grey = 0.25 + (1 - killProgress) * 0.4;
+      mat.color.setRGB(grey, grey * 0.95, grey * 0.9);
+      mat.emissiveIntensity = (1 - killProgress) * 0.2;
+      mat.transmission = 0.1 + (1 - killProgress) * 0.5;
+    } else {
+      // Alive: organic green with neural glow
+      // During ESCAPE: flash warm orange-red (stress pigmentation)
+      const segAct = i < NUM_SEGMENTS / 2
+        ? neurons[Math.floor(i * 4)]
+        : neurons[200 + Math.floor((i - NUM_SEGMENTS / 2) * 5)];
+      const pulse = Math.sin(sinPhase * 2 - i * 0.4) * 0.5 + 0.5;
+
+      if (escaping && NET.octo > 0.1) {
+        // Stress bioluminescence: shift toward amber/orange
+        const stress = NET.octo;
+        mat.color.setRGB(0.7 + stress * 0.3, 0.85 - stress * 0.3, 0.5 - stress * 0.4);
+        mat.emissive.setRGB(stress * 0.6, stress * 0.15, 0.0);
+        mat.emissiveIntensity = 0.1 + stress * pulse * 0.9;
+      } else {
+        mat.emissiveIntensity = 0.05 + segAct * pulse * 0.6;
+        mat.color.setRGB(0.78 + segAct * 0.1, 0.9, 0.72);
+        mat.emissive.setRGB(0.0, segAct * pulse, 0.3 * segAct * pulse);
+      }
+    }
+  }
+
+  // Move internal glow light — color shifts red during escape
+  wormGlow.position.copy(spine[0]);
+  wormGlow.position.y += 0.1;
+  if (escaping) {
+    wormGlow.color.setRGB(1.0, 0.3 + NET.octo * 0.2, 0.0);
+    wormGlow.intensity = 3 + NET.octo * 5;
+  } else {
+    wormGlow.color.setRGB(0.25, 1.0, 0.56);
+    wormGlow.intensity = wormAlive ? 2 + glowIntensity * 3 : 0;
+  }
+  rimLight.position.copy(spine[2]);
+  rimLight.intensity = wormAlive ? 0.8 + glowIntensity * 1.5 : 0;
+}
+
+// ─── CAMERA FOLLOW ───────────────────────────────────────────
+function updateCamera(dt) {
+  // Target is behind and above the worm head
+  const behind = new THREE.Vector3(
+    headPos.x - Math.cos(heading) * 9,
+    headPos.y + 5.5,
+    headPos.z - Math.sin(heading) * 9
+  );
+  camTarget.lerp(behind, dt * 1.5);
+  camera.position.copy(camTarget);
+
+  // Look slightly ahead of the head
+  const lookAhead = new THREE.Vector3(
+    headPos.x + Math.cos(heading) * 2,
+    headPos.y,
+    headPos.z + Math.sin(heading) * 2
+  );
+  camLookTarget.lerp(lookAhead, dt * 2);
+  camera.lookAt(camLookTarget);
+}
+
+// ─── HUD UPDATE ──────────────────────────────────────────────
+function updateHUD() {
+  // ATP bar
+  const atpEl = document.getElementById('atp-val');
+  const atpBar = document.getElementById('atp-bar'); if(atpBar) atpBar.style.width = atp + '%';
+  atpEl.textContent = atp.toFixed(1) + '%';
+  atpBar.style.width = atp + '%';
+
+  if (atp < 20) {
+    atpBar.style.background = '#ff2b2b';
+    atpEl.style.color = '#ff4040';
+  } else if (atp < 50) {
+    atpBar.style.background = '#ffaa00';
+    atpEl.style.color = '#ffcc00';
+  } else {
+    atpBar.style.background = 'var(--green)';
+    atpEl.style.color = 'var(--green)';
+  }
+
+  // Neural state badge — shows neural + locomotion state
+  const badge = document.getElementById('neural-state-badge');
+  const locoLabel = escaping ? 'ESCAPE' : LOCO.state;
+  badge.textContent = neuralState + ' · ' + locoLabel;
+  badge.className = 'neural-state';
+  if (neuralState === 'DYING')   badge.classList.add('dying');
+  else if (escaping)             badge.classList.add('escape');
+
+  // Octopamine / Serotonin bars
+  const octoEl = document.getElementById('octo-bar');
+  const seroEl = document.getElementById('sero-bar');
+  if (octoEl) {
+    octoEl.style.width = (NET.octo * 100) + '%';
+    octoEl.style.background = `linear-gradient(90deg, #ff4400, #ff8800)`;
+  }
+  if (seroEl) {
+    seroEl.style.width = (NET.sero * 100) + '%';
+    seroEl.style.background = `linear-gradient(90deg, #4488ff, #88bbff)`;
+  }
+
+  // Mechanosensor ALM readout
+  const mechEl = document.getElementById('mech-val');
+  if (mechEl) {
+    const almAct = ((neurons[2] + neurons[3] + neurons[4]) / 3 * 100).toFixed(0);
+    mechEl.textContent = almAct + '%' + (proxHead > 0.1 ? ' *' : '');
+    mechEl.style.color = proxHead > 0.3 ? '#ff8800' : '#5dffb0';
+  }
+
+  // Position
+  document.getElementById('pos-val').textContent =
+    headPos.x.toFixed(1) + ', ' + headPos.z.toFixed(1);
+
+  // Velocity (μm/s simulation)
+  document.getElementById('vel-val').textContent =
+    (speed * 12.4).toFixed(2) + ' μm/s';
+}
+
+// ─── PERSISTENT DEATH STATE ──────────────────────────────────
+// Uses window.storage (shared=true) so ALL visitors see the same state.
+// Once Zuzu dies, she is dead for everyone, forever.
+
+const DEATH_KEY = 'zuzu-death-state';
+
+// Show the death overlay with killer info
+function showDeathOverlay(killerName, timestamp) {
+  document.getElementById('kill-killer-name').textContent = killerName.toUpperCase();
+  const d = new Date(timestamp);
+  const dateStr = d.toUTCString().toUpperCase();
+  document.getElementById('ko-ts').textContent =
+    'TERMINATED ' + dateStr;
+  document.getElementById('kill-overlay').classList.add('active');
+  // Also disable buttons
+  document.getElementById('btn-feed').disabled = true;
+  document.getElementById('btn-feed').style.opacity = '0.25';
+  document.getElementById('btn-feed').style.cursor = 'not-allowed';
+  document.getElementById('btn-kill').disabled = true;
+  document.getElementById('btn-kill').style.opacity = '0.25';
+  document.getElementById('btn-kill').style.cursor = 'not-allowed';
+}
+
+// Freeze Zuzu in place — body goes grey, sinks, never moves again
+function freezeZuzu() {
+  killed = true;
+  wormAlive = false;
+  neuralState = 'DYING';
+  atp = 0;
+  speed = 0;
+  LOCO.state = 'PAUSE';
+  LOCO.targetSpeed = 0;
+
+  // Sink animation — body slowly descends and stays there
+  let killStart = null;
+  function sinkWorm(ts) {
+    if (!killStart) killStart = ts;
+    killProgress = Math.min(1, (ts - killStart) / 3500);
+    for (let i = 0; i < NUM_SEGMENTS; i++) {
+      spine[i].y -= 0.006 * (1 + i * 0.015);
+    }
+    headPos.y -= 0.005;
+    if (killProgress < 1) requestAnimationFrame(sinkWorm);
+    // After sink: hard-lock all positions so worm never moves again
+    else {
+      for (let i = 0; i < NUM_SEGMENTS; i++) {
+        spine[i].y = Math.min(spine[i].y, -0.9);
+      }
+    }
+  }
+  requestAnimationFrame(sinkWorm);
+}
+
+// Save death to shared storage — every future visitor will load this
+async function saveDeathToStorage(killerName) {
+  const deathRecord = JSON.stringify({
+    killer: killerName,
+    timestamp: Date.now()
+  });
+  try {
+    await window.storage.set(DEATH_KEY, deathRecord, true); // shared=true
+  } catch(e) {
+    console.warn('Storage unavailable — death recorded locally only');
+  }
+}
+
+// Check on load if Zuzu is already dead (from a previous visitor)
+async function checkDeathOnLoad() {
+  try {
+    const result = await window.storage.get(DEATH_KEY, true); // shared=true
+    if (result && result.value) {
+      const data = JSON.parse(result.value);
+      // Zuzu is already dead — skip intro, show body, show overlay
+      freezeZuzu();
+      // Short delay so 3D scene renders first
+      setTimeout(() => showDeathOverlay(data.killer, data.timestamp), 1200);
+      return true; // already dead
+    }
+  } catch(e) {
+    // Key doesn't exist — Zuzu is alive
+  }
+  return false; // alive
+}
+
+// ─── KILL SEQUENCE ───────────────────────────────────────────
+function triggerKill(killerName) {
+  if (killed) return;
+  freezeZuzu();
+  saveDeathToStorage(killerName);
+  setTimeout(() => showDeathOverlay(killerName, Date.now()), 400);
+}
+
+// ─── BUTTONS ─────────────────────────────────────────────────
+document.getElementById('btn-feed').addEventListener('click', () => {
+  if (!killed) {
+    atp = Math.min(100, atp + 30);
+    for (let i = 0; i < 302; i++) {
+      neurons[i] = Math.min(1, neurons[i] + Math.random() * 0.6);
+    }
+    wormGlow.intensity = 8;
+    setTimeout(() => { wormGlow.intensity = 2; }, 300);
+  }
+});
+
+document.getElementById('btn-kill').addEventListener('click', () => {
+  if (killed) return;
+  const name = prompt(
+    'EXTINCTION PROTOCOL\n\n' +
+    'Zuzu will die permanently. Every future visitor will see her dead body and YOUR NAME.\n\n' +
+    'Enter your name (this cannot be undone):'
+  );
+  if (name === null || name.trim() === '') return; // cancelled
+  const killerName = name.trim().substring(0, 40) || 'ANONYMOUS';
+  const confirmed = confirm(
+    '⚠️ FINAL WARNING\n\n' +
+    'You are about to permanently terminate Zuzu.\n' +
+    'Your name "' + killerName + '" will be displayed to ALL future visitors.\n\n' +
+    'She will never respawn. This is irreversible.\n\nProceed?'
+  );
+  if (confirmed) triggerKill(killerName);
+});
+
+// No reset — Zuzu is gone forever
+
+// ─── MAIN LOOP ───────────────────────────────────────────────
+let lastT = 0;
+function animate(t) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (t - lastT) / 1000);
+  lastT = t;
+
+  updateMouseWorld();
+  updateLocomotion(dt);
+  updateSpine(dt);
+  updateNeurons(dt);
+  applySpineToSegments();
+  updateCamera(dt);
+  updateHUD();
+  drawNeurons();
+
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(animate);
+
+// ─── RESIZE ──────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+
+// ─── INIT ────────────────────────────────────────────────────
+heading = Math.PI * 0.25;
+speed = 0.5;
+
+// ─── INTRO SCREEN ────────────────────────────────────────────
+const introOverlay = document.getElementById('intro-overlay');
+
+// On load: first check if Zuzu is already dead (shared storage)
+// If dead → skip intro, show dead body immediately
+// If alive → show normal intro
+(async () => {
+  const alreadyDead = await checkDeathOnLoad();
+  if (alreadyDead) {
+    // Hide intro immediately — show the dead scene
+    introOverlay.classList.add('hidden');
+  }
+  // (If alive, intro stays visible normally)
+})();
+
+document.getElementById('btn-enter').addEventListener('click', async () => {
+  // On "Observe Zuzu" click — re-check storage in case she just died
+  const alreadyDead = await checkDeathOnLoad();
+  if (!alreadyDead) {
+    introOverlay.classList.add('fade-out');
+    setTimeout(() => { introOverlay.classList.add('hidden'); }, 1400);
+  } else {
+    introOverlay.classList.add('hidden');
+  }
+});
+
+console.log('%cTHE SOVEREIGN WORM', 'font-size:20px;color:#5dffb0;font-weight:bold;');
+console.log('%cC. elegans · 302 Neurons · Connectome Simulation', 'color:#3a8a5a;');
+</script>
+</body>
+</html>
